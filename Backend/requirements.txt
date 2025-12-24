@@ -1,0 +1,13 @@
+rasterio
+shapely
+geopandas
+scikit-learn
+Pillow
+timm
+flask
+flask-cors
+leafmap
+samgeo
+pyproj
+numpy
+torch
