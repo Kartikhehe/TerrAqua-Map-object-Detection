@@ -18,6 +18,9 @@ function MyMap() {
     const [loading, setLoading] = useState(false);
     const [vectorUrl, setVectorUrl] = useState(null);
 
+    const [bboxes, setBboxes] = useState(null);
+    const [step, setStep] = useState(0);
+
     const onCreated = (e) => {
         const { layerType, layer } = e;
         if (layerType === "rectangle" || layerType === "polygon") {
@@ -32,16 +35,20 @@ function MyMap() {
 
             const geojson = layer.toGeoJSON();
             setDrawnFeature(geojson);
+            // Reset previous results when new region drawn
+            setBboxes(null);
+            setGeoJsonData(null);
             console.log("ROI Selected:", newBbox, geojson);
         }
     };
 
-    const processRegion = async () => {
+    const findObjects = async () => {
         if (!drawnFeature) return alert("Please draw a region first!");
         setLoading(true);
+        setStep(1);
         try {
-            // Updated to send GeoJSON to new /process endpoint
-            const res = await fetch(`${API_BASE}/process`, {
+            console.log("Step 1: Finding Objects with DINOv3...");
+            const res = await fetch(`${API_BASE}/find_objects`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(drawnFeature),
@@ -50,16 +57,47 @@ function MyMap() {
             if (!res.ok) throw new Error("Network response was not ok");
 
             const data = await res.json();
-            console.log("Received GeoJSON:", data);
+            console.log("Received Bboxes:", data);
 
-            // Set the received GeoJSON to state to render it
+            // Show bboxes (Yellow/Orange)
+            setBboxes(data);
+            setGeoJsonData(data); // Display bboxes temporarily
+
+        } catch (err) {
+            console.error(err);
+            alert("Error finding objects: " + err.message);
+        } finally {
+            setLoading(false);
+            setStep(0);
+        }
+    };
+
+    const segmentObjects = async () => {
+        if (!bboxes) return alert("No objects found to segment!");
+        setLoading(true);
+        setStep(2);
+        try {
+            console.log("Step 2: Segmenting with SAM2...");
+            const res = await fetch(`${API_BASE}/segment_objects`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify(bboxes),
+            });
+
+            if (!res.ok) throw new Error("Network response was not ok");
+
+            const data = await res.json();
+            console.log("Received Masks:", data);
+
+            // Show Final Masks (Update GeoJSON)
             setGeoJsonData(data);
 
         } catch (err) {
             console.error(err);
-            alert("Error processing region: " + err.message);
+            alert("Error segmenting objects: " + err.message);
         } finally {
             setLoading(false);
+            setStep(0);
         }
     };
 
@@ -86,10 +124,24 @@ function MyMap() {
                 flexDirection: "column",
                 gap: "5px"
             }}>
-                <h4>Object Detection (DINOv3)</h4>
-                <button onClick={processRegion} disabled={loading || !drawnFeature}>
-                    {loading ? "Processing..." : "1. Process Region (DINOv3)"}
-                </button>
+                <h4>Object Detection Pipeline</h4>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <button
+                        onClick={findObjects}
+                        disabled={loading || !drawnFeature}
+                        style={{ padding: '8px', cursor: 'pointer' }}
+                    >
+                        {loading && step === 1 ? "Finding Objects..." : "1. Find Objects (DINOv3)"}
+                    </button>
+
+                    <button
+                        onClick={segmentObjects}
+                        disabled={loading || !bboxes}
+                        style={{ padding: '8px', cursor: 'pointer' }}
+                    >
+                        {loading && step === 2 ? "Segmenting..." : "2. Segment (SAM2)"}
+                    </button>
+                </div>
                 {/* 
                 <button onClick={generateMasks} disabled={loading || !mapLayers.satellite}>
                     2. Generate Masks
@@ -137,7 +189,16 @@ function MyMap() {
                     <GeoJSON
                         key={JSON.stringify(geoJsonData)}
                         data={geoJsonData}
-                        style={{ color: "red", weight: 2, fillOpacity: 0.2 }}
+                        style={(feature) => {
+                            // Differentiate between BBoxes (Step 1) and Masks (Step 2)
+                            // We can check if feature has 'bbox_proposal' property set in backend Step 1
+                            const isProposal = feature.properties && feature.properties.type === "bbox_proposal";
+                            return {
+                                color: isProposal ? "orange" : "red",
+                                weight: 2,
+                                fillOpacity: isProposal ? 0.0 : 0.4 // Empty fill for boxes, filled for masks
+                            };
+                        }}
                     />
                 )}
             </MapContainer>

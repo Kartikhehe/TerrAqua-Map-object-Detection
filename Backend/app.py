@@ -16,32 +16,67 @@ if not os.path.exists(MODEL_PATH):
 
 dino_manager = DinoV3Manager(model_path=MODEL_PATH, output_dir="output")
 
-@app.route('/process', methods=['POST'])
-def process():
+@app.route('/find_objects', methods=['POST'])
+def find_objects():
     print("--------------------------------------------------", flush=True)
-    print("Received POST request at /process", flush=True)
+    print("Received POST request at /find_objects", flush=True)
     try:
         data = request.json
-        # Expecting GeoJSON or at least { "geometry": ... } or { "features": ... }
         if not data:
-            print("Error: No JSON data provided", flush=True)
             return jsonify({"error": "No data provided"}), 400
             
-        print(f"Request data keys: {list(data.keys())}", flush=True)
-        print("Starting DINOv3 processing pipeline...", flush=True)
-        
-        feature_collection, cropped_path = dino_manager.process_image(data)
-        
-        print("Pipeline finished successfully.", flush=True)
-        print(f"Checking output file: {cropped_path}", flush=True)
-        print("--------------------------------------------------", flush=True)
+        print("Starting DINOv3 Object Finding...", flush=True)
+        feature_collection, cropped_path = dino_manager.find_objects(data)
+        print("Find Objects finished successfully.", flush=True)
         
         return jsonify(feature_collection)
-        
     except Exception as e:
-        print(f"!!! Error processing request: {e}", flush=True)
+        print(f"!!! Error finding objects: {e}", flush=True)
         import traceback
         traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/segment_objects', methods=['POST'])
+def segment_objects():
+    print("--------------------------------------------------", flush=True)
+    print("Received POST request at /segment_objects", flush=True)
+    try:
+        data = request.json
+        # data should be the feature collection of boxes from step 1
+        if not data:
+            return jsonify({"error": "No data provided"}), 400
+            
+        print("Starting SAM2 Segmentation...", flush=True)
+        feature_collection, mask_path = dino_manager.segment_objects(data)
+        print("Segmentation finished successfully.", flush=True)
+        
+        return jsonify(feature_collection)
+    except Exception as e:
+        print(f"!!! Error segmentation: {e}", flush=True)
+        import traceback
+        traceback.print_exc()
+        return jsonify({"error": str(e)}), 500
+
+@app.route('/process', methods=['POST'])
+def process():
+    # Legacy/Full pipeline wrapper
+    print("--------------------------------------------------", flush=True)
+    print("Received POST request at /process (Full Pipeline)", flush=True)
+    try:
+        data = request.json
+        if not data: return jsonify({"error": "No data"}), 400
+        
+        # Run Step 1
+        print("Running Step 1: Find Objects...")
+        bboxes, _ = dino_manager.find_objects(data)
+        
+        # Run Step 2
+        print("Running Step 2: Segment...")
+        masks, _ = dino_manager.segment_objects(bboxes)
+        
+        return jsonify(masks)
+    except Exception as e:
+        print(f"Error in full pipeline: {e}", flush=True)
         return jsonify({"error": str(e)}), 500
 
 @app.route('/api/image/<filename>', methods=['GET'])
